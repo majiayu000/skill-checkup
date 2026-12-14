@@ -1,5 +1,7 @@
 # skill-checkup
 
+> **Stack note:** Companion auditor for [claude-skill-registry](https://github.com/majiayu000/claude-skill-registry) and [spellbook](https://github.com/majiayu000/spellbook) — focused specifically on auditing already-installed `SKILL.md` directories.
+
 [![ci](https://github.com/majiayu000/skill-checkup/actions/workflows/ci.yml/badge.svg)](https://github.com/majiayu000/skill-checkup/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **Audit and lint the Agent Skills (`SKILL.md`) installed for Claude Code and Codex.** Find skills that are broken, drifted between `~/.claude/skills` and `~/.agents/skills`, competing with each other, never triggering, or used by only one agent.
