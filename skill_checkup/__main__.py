@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import behavior, config, inventory, report, sessions, turns
+from . import behavior, config, inventory, report, sessions, turns, visibility
 from .i18n import T
 
 DEFAULT_OUT = "skill-checkup-report.md"
@@ -46,6 +46,7 @@ def cmd_report(args) -> int:
         skills=skills, roots=roots, turns=typed, sessions=sess, since_days=args.since,
         budget_chars=budget_chars, context_tokens=args.context_tokens, config=config.load(),
         lang=args.lang, show_examples=args.show_examples, overlap_threshold=args.overlap_threshold,
+        local_visibility=visibility.load_local(Path.cwd()),
     ))
     if args.out == "-":
         sys.stdout.write(result.markdown)

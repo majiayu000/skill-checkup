@@ -54,7 +54,7 @@ INJECTED_BLOCK_RE = re.compile(r"<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>.*?</\1>", re.S
 REQUEST_MARKER_RE = re.compile(r"^## My request(?: for Codex)?:\s*$", re.M)
 PASTED_RE = re.compile(r"<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 
-# Kinds: user (text), skill (name, via), interrupt
+# Kinds: user (text, optional recorded cwd), skill (name, via), interrupt
 # via: tool = Claude Skill tool, slash = /command, dollar = Codex $name, read = Codex SKILL.md read,
 #      audit = read during a bulk sweep (excluded from usage)
 
@@ -160,17 +160,18 @@ def parse_claude(path: Path) -> Session:
             if text.lstrip().startswith("[Request interrupted by user"):
                 s.events.append(["interrupt", ts])
                 continue
+            cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
             cmd = COMMAND_RE.search(text)
             if cmd:
                 name = cmd.group(1).split(":")[-1]
                 args = COMMAND_ARGS_RE.search(text)
-                s.events.append(["user", ts, f"/{name} {args.group(1).strip() if args else ''}".strip()])
+                s.events.append(["user", ts, f"/{name} {args.group(1).strip() if args else ''}".strip(), cwd])
                 if name not in BUILTIN_COMMANDS:
                     s.events.append(["skill", ts, name, "slash"])
                 continue
             clean = _clean_user_text(text)
             if clean:
-                s.events.append(["user", ts, clean[:4000]])
+                s.events.append(["user", ts, clean[:4000], cwd])
     return s
 
 
@@ -296,7 +297,11 @@ def _cached(path: Path, parser) -> Session:
     try:
         data = json.loads(cache.read_text())
         if data["stamp"] == stamp:
-            return Session(**data["session"])
+            cached = Session(**data["session"])
+            # Older Claude extractions omitted each prompt's own cwd. A session's
+            # first cwd is not evidence that every prompt belonged to that project.
+            if cached.runtime != "claude" or all(len(e) > 3 for e in cached.events if e[0] == "user"):
+                return cached
     except (OSError, ValueError, KeyError, TypeError):
         pass
     sess = parser(path)

@@ -23,6 +23,7 @@ class Turn:
     skills: list[str] = field(default_factory=list)  # non-audit skills reached in this turn
     interrupted: bool = False
     next_text: str | None = None
+    cwd: str = ""  # only when the event itself records the working directory
 
     @property
     def corrected_next(self) -> bool:
@@ -34,7 +35,8 @@ def split(s: Session) -> list[Turn]:
     pending: list[str] = []  # skill events before the first user text (e.g. slash with no args)
     for e in s.events:
         if e[0] == "user":
-            t = Turn(s, len(turns), e[1], e[2], skills=pending)
+            cwd = e[3] if len(e) > 3 and isinstance(e[3], str) else ""
+            t = Turn(s, len(turns), e[1], e[2], skills=pending, cwd=cwd)
             pending = []
             if turns:
                 turns[-1].next_text = e[2]
