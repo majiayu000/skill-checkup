@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-CACHE_VERSION = "v8"
+CACHE_VERSION = "v9"
 
 
 def claude_projects() -> Path:
@@ -110,7 +110,7 @@ def _clean_user_text(text: str) -> str | None:
 
 def parse_claude(path: Path) -> Session:
     s = Session("claude", path.stem, "", str(path))
-    last_read: dict[str, datetime] = {}
+    last_read: dict[tuple[str, bool], datetime] = {}
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if '"user"' not in line and '"Skill"' not in line and "SKILL.md" not in line:
@@ -181,7 +181,7 @@ _CODEX_KEYS = ('"user_message"', '"UserMessage"', "SKILL.md", '"turn_aborted"', 
 
 def parse_codex(path: Path) -> Session:
     s = Session("codex", path.stem[-36:], "", str(path))
-    last_read: dict[str, datetime] = {}
+    last_read: dict[tuple[str, bool], datetime] = {}
     unmatched_user: dict[tuple[str, str], tuple[str, int]] = {}
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -219,7 +219,11 @@ def parse_codex(path: Path) -> Session:
                     text = "\n".join(c.get("text", "") for c in item.get("content", []) if isinstance(c, dict))
                 else:
                     if item.get("type") == "CommandExecution":
-                        _skill_reads(s, ts, " ".join(map(str, item.get("command") or [])), last_read)
+                        command = item.get("command")
+                        if isinstance(command, list) and all(isinstance(arg, str) for arg in command):
+                            command = " ".join(command)
+                        if isinstance(command, str):
+                            _skill_reads(s, ts, command, last_read)
                     continue
             elif ptype in ("function_call", "custom_tool_call"):
                 raw = p.get("arguments") if ptype == "function_call" else p.get("input")
@@ -249,17 +253,20 @@ def parse_codex(path: Path) -> Session:
     return s
 
 
-def _skill_reads(s: Session, ts: str, text: str, last_read: dict[str, datetime]) -> None:
+def _skill_reads(s: Session, ts: str, text: str, last_read: dict[tuple[str, bool], datetime]) -> None:
     when = _parse_ts(ts)
     roots: dict[str, str] = {}
     for m in SKILL_READ_RE.finditer(text):
         roots.setdefault(m.group(2), m.group(1) or "")
     for name in sorted(roots):
-        prev = last_read.get(name)
-        if when and prev and when - prev < READ_DEDUPE:
-            continue
-        if when:
-            last_read[name] = when
+        if when is not None:
+            # Zoned and unzoned clocks cannot be compared. Keep an independent
+            # dedupe window for each, and allow logs to arrive out of order.
+            clock = (name, when.tzinfo is not None)
+            prev = last_read.get(clock)
+            if prev is not None and abs(when - prev) < READ_DEDUPE:
+                continue
+            last_read[clock] = when
         s.events.append(["skill", ts, name, "read", roots[name]])  # 5th field: .claude/.agents/.codex or ""
 
 
