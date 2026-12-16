@@ -62,11 +62,19 @@ def build(inp: Inputs) -> Result:
 
     claude_budget = next(b for b in budgets if b.runtime == "claude")
     big_chars = int(1_000_000 * 0.01 * 4)  # the same rule for a 1M-token window
-    big_dropped = next(b for b in budget.analyze(skills, uses, big_chars) if b.runtime == "claude").dropped
+    big_budget = next(b for b in budget.analyze(skills, uses, big_chars) if b.runtime == "claude")
     in_cluster = {m for c in clusters for m in c.members}
     archive = sorted(k for k, v in tiers.items() if v == "unused" and k not in in_cluster)
     hi = [f for f in findings if f.kind in HIGH]
     root_counts = Counter(r for s in skills.values() for r in set(s.roots))
+
+    dropped = len(claude_budget.dropped)
+    if claude_budget.remaining_over_budget:
+        budget_glance = t("row_fat_names_over", dropped=dropped, over=claude_budget.remaining_over_budget)
+    elif dropped:
+        budget_glance = t("row_fat", fat=len(fat), chars=budget.FAT_CHARS, dropped=dropped)
+    else:
+        budget_glance = t("row_fat_none", ctx=inp.context_tokens)
 
     glance = [
         t("glance_head"),
@@ -75,8 +83,7 @@ def build(inp: Inputs) -> Result:
         t("row_gaps", n=len(gaps)),
         t("row_sided", n=len(sided)),
         t("row_unused", n=sum(1 for v in tiers.values() if v == "unused")),
-        t("row_fat", fat=len(fat), chars=budget.FAT_CHARS, dropped=len(claude_budget.dropped))
-        if claude_budget.dropped else t("row_fat_none", ctx=inp.context_tokens),
+        budget_glance,
     ]
 
     acts = []
@@ -159,10 +166,15 @@ def build(inp: Inputs) -> Result:
     w(t("budget_measure") + "\n")
     for b in budgets:
         line = t("budget_line", runtime=b.runtime, n=len(b.entries), total=b.total_chars)
-        if b.runtime == "claude" and b.dropped:
+        if b.runtime == "claude" and b.total_chars > b.budget_chars:
             line += t("budget_over", over=b.total_chars - b.budget_chars, dropped=len(b.dropped))
+            if b.remaining_over_budget:
+                line += t("budget_names_over", over=b.remaining_over_budget)
         w(line)
-    w(t("budget_big", chars=big_chars, dropped=len(big_dropped)))
+    big_line = t("budget_big", chars=big_chars, dropped=len(big_budget.dropped))
+    if big_budget.remaining_over_budget:
+        big_line += t("budget_names_over", over=big_budget.remaining_over_budget)
+    w(big_line)
     if claude_budget.dropped:
         w("\n" + t("budget_dropped", ctx=inp.context_tokens,
                    names=", ".join(f"`{e.skill}`" for e in claude_budget.dropped)))

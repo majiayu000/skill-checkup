@@ -43,6 +43,11 @@ class RuntimeBudget:
     def dropped(self) -> list[Entry]:
         return [e for e in self.entries if e.dropped]
 
+    @property
+    def remaining_over_budget(self) -> int:
+        kept_chars = self.total_chars - sum(e.chars for e in self.dropped)
+        return max(0, kept_chars - self.budget_chars)
+
 
 def listing_text(s: Skill) -> str:
     text = s.description
@@ -64,7 +69,7 @@ def analyze(skills: dict[str, Skill], uses: dict[str, int], budget_chars: int) -
         total = sum(e.chars for e in entries) + sum(len(e.skill) + 4 for e in entries)
         over = total - budget_chars
         if runtime == "claude" and over > 0:
-            for e in sorted(entries, key=lambda e: (e.uses, -e.chars)):
+            for e in sorted((e for e in entries if e.chars), key=lambda e: (e.uses, -e.chars)):
                 if over <= 0:
                     break
                 e.dropped = True
