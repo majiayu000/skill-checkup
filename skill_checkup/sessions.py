@@ -132,13 +132,16 @@ def parse_claude(path: Path) -> Session:
                 for item in content:
                     if not isinstance(item, dict) or item.get("type") != "tool_use":
                         continue
+                    tool_input = item.get("input")
+                    if not isinstance(tool_input, dict):
+                        continue
                     if item.get("name") == "Skill":
-                        name = (item.get("input") or {}).get("skill")
+                        name = tool_input.get("skill")
                         if isinstance(name, str) and name.strip():
                             s.events.append(["skill", ts, name.strip().split(":")[-1], "tool"])
                     elif item.get("name") == "Read":
                         # Agents often open a skill's SKILL.md directly instead of calling the Skill tool.
-                        path_arg = (item.get("input") or {}).get("file_path")
+                        path_arg = tool_input.get("file_path")
                         m = CLAUDE_SKILL_FILE_RE.search(path_arg) if isinstance(path_arg, str) else None
                         if m:
                             _skill_reads(s, ts, path_arg, last_read)
