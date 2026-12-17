@@ -66,3 +66,37 @@ def test_default_run_writes_report_and_private_summary(tmp_path, monkeypatch, ca
 
     assert main(["--since", "36500", "--lang", "en", "--out", str(out), "--show-examples"]) == 0
     assert "use tidy-notes on these meeting notes" in out.read_text()
+
+
+def test_overlap_report_keeps_shared_terms_stable_across_hash_seeds(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    home = tmp_path / "home"
+    common = "amber birch coral dahlia elm fir granite hazel"
+    for name, suffix in [("fixture-alpha", "quartz"), ("fixture-beta", "violet")]:
+        directory = home / ".claude" / "skills" / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: fixture fixture {common} {suffix}\n---\nBody\n",
+            encoding="utf-8",
+        )
+    env = dict(os.environ)
+    env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(tmp_path / "config"),
+               XDG_CACHE_HOME=str(tmp_path / "cache"),
+               CLAUDE_CONFIG_DIR=str(home / ".claude"), CODEX_HOME=str(home / ".codex"),
+               PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    reports = []
+    for seed in (1, 2, 3, 5, 8):
+        result = subprocess.run(
+            [sys.executable, "-m", "skill_checkup", "--no-claude", "--no-codex",
+             "--lang", "en", "--out", "-"],
+            cwd=home, env=dict(env, PYTHONHASHSEED=str(seed)), text=True,
+            check=True, capture_output=True,
+        )
+        reports.append(next(line for line in result.stdout.splitlines() if ", shared terms: " in line))
+    assert len(set(reports)) == 1, reports
+    assert "fixture, amber, birch, coral, dahlia, elm" in reports[0]
+    assert "quartz" not in reports[0] and "violet" not in reports[0]
