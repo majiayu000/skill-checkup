@@ -62,6 +62,8 @@ class Install:
     real: Path
     is_link: bool
     digest: str
+    declared_name: str = ""
+    description: str = ""
 
 
 @dataclass
@@ -167,6 +169,8 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
                 real=entry.resolve(),
                 is_link=entry.is_symlink(),
                 digest=dir_digest(entry.resolve()),
+                declared_name=fm.get("name", ""),
+                description=fm.get("description", ""),
             )
             skill = skills.get(key)
             if skill is None:
