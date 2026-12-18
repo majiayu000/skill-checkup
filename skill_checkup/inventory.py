@@ -41,14 +41,20 @@ def plugin_roots(home: Path) -> list[Root]:
         installed = json.loads((home / ".claude" / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    enabled = {k for k, v in (settings.get("enabledPlugins") or {}).items() if v is True}
+    enabled = settings.get("enabledPlugins") if isinstance(settings, dict) else None
+    plugins = installed.get("plugins") if isinstance(installed, dict) else None
+    if not isinstance(enabled, dict) or not isinstance(plugins, dict):
+        return []
     out = []
-    for key, entries in (installed.get("plugins") or {}).items():
-        if key not in enabled or not isinstance(entries, list):
+    for key, entries in plugins.items():
+        if enabled.get(key) is not True or not isinstance(entries, list):
             continue
         for entry in entries:
-            path = Path(entry.get("installPath", "")) / "skills"
-            if entry.get("installPath") and path.is_dir():
+            location = entry.get("installPath") if isinstance(entry, dict) else None
+            if not isinstance(location, str) or not location:
+                continue
+            path = Path(location) / "skills"
+            if path.is_dir():
                 out.append(Root(f"plugin:{key.split('@')[0]}", path, frozenset({"claude"})))
                 break
     return out
