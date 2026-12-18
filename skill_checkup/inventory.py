@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -61,6 +62,8 @@ class Install:
     real: Path
     is_link: bool
     digest: str
+    declared_name: str = ""
+    description: str = ""
 
 
 @dataclass
@@ -72,6 +75,7 @@ class Skill:
     skill_md: Path
     installs: list[Install] = field(default_factory=list)
     problems: list[tuple[str, dict]] = field(default_factory=list)  # (code, params)
+    body_line_offset: int = 0  # lines removed before the body, including blank lines
 
     @property
     def roots(self) -> list[str]:
@@ -87,14 +91,19 @@ class Skill:
         return len({i.digest for i in self.installs}) > 1
 
 
+FRONTMATTER_DELIMITER = re.compile(r"^---[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Minimal YAML subset: scalar keys, quoted strings and `>`/`|` blocks."""
-    if not text.startswith("---"):
+    opening = FRONTMATTER_DELIMITER.match(text)
+    if opening is None:
         return {}, text
-    end = text.find("\n---", 3)
-    if end < 0:
+    closing = FRONTMATTER_DELIMITER.search(text, opening.end())
+    if closing is None:
         return {}, text
-    head, body = text[3:end], text[end + 4 :].lstrip("\n")
+    head = text[opening.end():closing.start()]
+    body = re.sub(r"^(?:\r?\n)+", "", text[closing.end():])
     data: dict[str, str] = {}
     key, block, buf = None, False, []
     for line in head.splitlines():
@@ -160,11 +169,14 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
                 real=entry.resolve(),
                 is_link=entry.is_symlink(),
                 digest=dir_digest(entry.resolve()),
+                declared_name=fm.get("name", ""),
+                description=fm.get("description", ""),
             )
             skill = skills.get(key)
             if skill is None:
                 skill = Skill(name=key, description=fm.get("description", ""), frontmatter=fm,
-                              body=body, skill_md=skill_md)
+                              body=body, skill_md=skill_md,
+                              body_line_offset=text.count("\n", 0, len(text) - len(body)))
                 skill.problems.extend(_frontmatter_problems(entry.name, fm.get("name") or entry.name, fm, text))
                 skills[key] = skill
             skill.installs.append(install)
@@ -173,7 +185,7 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
 
 def _frontmatter_problems(dirname: str, name: str, fm: dict[str, str], text: str) -> list[tuple[str, dict]]:
     """Checks from the agentskills.io SKILL.md spec."""
-    if not text.startswith("---"):
+    if not FRONTMATTER_DELIMITER.match(text):
         return [("fm_missing", {})]
     out = []
     if not fm.get("description"):

@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import behavior, config, inventory, report, sessions, turns
+from . import behavior, config, inventory, report, sessions, turns, visibility
 from .i18n import T
 
 DEFAULT_OUT = "skill-checkup-report.md"
@@ -35,7 +35,9 @@ def _load(args):
 def cmd_report(args) -> int:
     behavior.MISS_THRESHOLD = args.miss_threshold
     roots, skills, sess, typed = _load(args)
-    if not skills:
+    # A root with only broken links or incomplete folders still needs a report.
+    from . import broken
+    if not skills and not broken.check(skills, roots):
         home = Path.home()
         looked = [home / ".claude/skills", home / ".agents/skills", home / ".codex/skills",
                   Path.cwd() / ".claude/skills", Path.cwd() / ".agents/skills"]
@@ -46,6 +48,7 @@ def cmd_report(args) -> int:
         skills=skills, roots=roots, turns=typed, sessions=sess, since_days=args.since,
         budget_chars=budget_chars, context_tokens=args.context_tokens, config=config.load(),
         lang=args.lang, show_examples=args.show_examples, overlap_threshold=args.overlap_threshold,
+        local_visibility=visibility.load_local(Path.cwd()),
     ))
     if args.out == "-":
         sys.stdout.write(result.markdown)

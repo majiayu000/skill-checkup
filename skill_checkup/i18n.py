@@ -84,6 +84,11 @@ EN = {
     "mute_note": ("`named` = you named the skill and it was not used; `similar` = the request closely matched the "
                   "description and it was not used (skills that say they are explicit-only are never counted as similar)."),
     "mute_line": "- `{name}` ({tier}): requests {n}, {kinds}",
+    "local_visibility": "Current Claude Code project-local visibility",
+    "local_visibility_note": ("These requests from this project had no recorded use. The local file records a "
+                              "visibility restriction, but it is not evidence of what Claude loaded at the time "
+                              "and other settings can override it."),
+    "local_visibility_line": "- `{name}` (`{mode}`): requests {n}, {kinds}",
     "sec_budget": "5. Heavy: context budget",
     "budget_note": ("Claude Code lists every skill name but drops descriptions once the list exceeds 1% of the context "
                     "window, starting with the skills you use least (code.claude.com/docs/en/skills). At {ctx:,} tokens "
@@ -201,6 +206,9 @@ ZH = {
     "appendix_note": "不计入一眼看完和动作清单。人工核对过 6 条，没有一条是真的漏触发：给项目起名、指出某个引用、转发一个选择，看起来都像在叫某个 skill。只当线索看，改描述前先用 `skill-checkup replay` 验证。",
     "mute_note": "`named`= 点名要用却没调用；`similar`= 请求和描述高度相似但没调用（声明只在明确要求时用的 skill 不算 similar）。",
     "mute_line": "- `{name}`（{tier}）：{n} 条，{kinds}",
+    "local_visibility": "当前项目的 Claude Code 本地可见性",
+    "local_visibility_note": "这些项目请求未记录到调用。本地文件记录了可见性限制，不代表当时 Claude 实际加载的设置，其他设置也可能覆盖它。",
+    "local_visibility_line": "- `{name}`（`{mode}`）：{n} 条，{kinds}",
     "sec_budget": "5. 胖的：上下文预算",
     "budget_note": ("Claude Code 会列出所有 skill 名，但列表超过上下文窗口的 1% 时，会从调用最少的 skill 开始丢描述"
                     "（code.claude.com/docs/en/skills）。按 {ctx:,} token、约 4 字符/token 估算约 {chars:,} 字符。"),
