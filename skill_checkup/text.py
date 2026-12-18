@@ -68,7 +68,7 @@ class Corpus:
         return sum(v * b.get(t, 0.0) for t, v in a.items())
 
     def shared_terms(self, a: dict[str, float], b: dict[str, float], limit: int = 6) -> list[str]:
-        common = sorted(set(a) & set(b), key=lambda t: -(a[t] * b[t]))
+        common = sorted(set(a) & set(b), key=lambda t: (-(a[t] * b[t]), t))
         return common[:limit]
 
     def rank(self, text: str, top: int = 3) -> list[tuple[str, float]]:
