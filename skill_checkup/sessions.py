@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-CACHE_VERSION = "v8"
+CACHE_VERSION = "v9"
 
 
 def claude_projects() -> Path:
@@ -54,7 +54,7 @@ INJECTED_BLOCK_RE = re.compile(r"<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>.*?</\1>", re.S
 REQUEST_MARKER_RE = re.compile(r"^## My request(?: for Codex)?:\s*$", re.M)
 PASTED_RE = re.compile(r"<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 
-# Kinds: user (text), skill (name, via), interrupt
+# Kinds: user (text, optional recorded cwd), skill (name, via), interrupt
 # via: tool = Claude Skill tool, slash = /command, dollar = Codex $name, read = Codex SKILL.md read,
 #      audit = read during a bulk sweep (excluded from usage)
 
@@ -110,7 +110,7 @@ def _clean_user_text(text: str) -> str | None:
 
 def parse_claude(path: Path) -> Session:
     s = Session("claude", path.stem, "", str(path))
-    last_read: dict[str, datetime] = {}
+    last_read: dict[tuple[str, bool], datetime] = {}
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if '"user"' not in line and '"Skill"' not in line and "SKILL.md" not in line:
@@ -132,13 +132,16 @@ def parse_claude(path: Path) -> Session:
                 for item in content:
                     if not isinstance(item, dict) or item.get("type") != "tool_use":
                         continue
+                    tool_input = item.get("input")
+                    if not isinstance(tool_input, dict):
+                        continue
                     if item.get("name") == "Skill":
-                        name = (item.get("input") or {}).get("skill")
+                        name = tool_input.get("skill")
                         if isinstance(name, str) and name.strip():
                             s.events.append(["skill", ts, name.strip().split(":")[-1], "tool"])
                     elif item.get("name") == "Read":
                         # Agents often open a skill's SKILL.md directly instead of calling the Skill tool.
-                        path_arg = (item.get("input") or {}).get("file_path")
+                        path_arg = tool_input.get("file_path")
                         m = CLAUDE_SKILL_FILE_RE.search(path_arg) if isinstance(path_arg, str) else None
                         if m:
                             _skill_reads(s, ts, path_arg, last_read)
@@ -157,17 +160,18 @@ def parse_claude(path: Path) -> Session:
             if text.lstrip().startswith("[Request interrupted by user"):
                 s.events.append(["interrupt", ts])
                 continue
+            cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
             cmd = COMMAND_RE.search(text)
             if cmd:
                 name = cmd.group(1).split(":")[-1]
                 args = COMMAND_ARGS_RE.search(text)
-                s.events.append(["user", ts, f"/{name} {args.group(1).strip() if args else ''}".strip()])
+                s.events.append(["user", ts, f"/{name} {args.group(1).strip() if args else ''}".strip(), cwd])
                 if name not in BUILTIN_COMMANDS:
                     s.events.append(["skill", ts, name, "slash"])
                 continue
             clean = _clean_user_text(text)
             if clean:
-                s.events.append(["user", ts, clean[:4000]])
+                s.events.append(["user", ts, clean[:4000], cwd])
     return s
 
 
@@ -178,7 +182,7 @@ _CODEX_KEYS = ('"user_message"', '"UserMessage"', "SKILL.md", '"turn_aborted"', 
 
 def parse_codex(path: Path) -> Session:
     s = Session("codex", path.stem[-36:], "", str(path))
-    last_read: dict[str, datetime] = {}
+    last_read: dict[tuple[str, bool], datetime] = {}
     unmatched_user: dict[tuple[str, str], tuple[str, int]] = {}
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -216,7 +220,11 @@ def parse_codex(path: Path) -> Session:
                     text = "\n".join(c.get("text", "") for c in item.get("content", []) if isinstance(c, dict))
                 else:
                     if item.get("type") == "CommandExecution":
-                        _skill_reads(s, ts, " ".join(map(str, item.get("command") or [])), last_read)
+                        command = item.get("command")
+                        if isinstance(command, list) and all(isinstance(arg, str) for arg in command):
+                            command = " ".join(command)
+                        if isinstance(command, str):
+                            _skill_reads(s, ts, command, last_read)
                     continue
             elif ptype in ("function_call", "custom_tool_call"):
                 raw = p.get("arguments") if ptype == "function_call" else p.get("input")
@@ -246,17 +254,20 @@ def parse_codex(path: Path) -> Session:
     return s
 
 
-def _skill_reads(s: Session, ts: str, text: str, last_read: dict[str, datetime]) -> None:
+def _skill_reads(s: Session, ts: str, text: str, last_read: dict[tuple[str, bool], datetime]) -> None:
     when = _parse_ts(ts)
     roots: dict[str, str] = {}
     for m in SKILL_READ_RE.finditer(text):
         roots.setdefault(m.group(2), m.group(1) or "")
     for name in sorted(roots):
-        prev = last_read.get(name)
-        if when and prev and when - prev < READ_DEDUPE:
-            continue
-        if when:
-            last_read[name] = when
+        if when is not None:
+            # Zoned and unzoned clocks cannot be compared. Keep an independent
+            # dedupe window for each, and allow logs to arrive out of order.
+            clock = (name, when.tzinfo is not None)
+            prev = last_read.get(clock)
+            if prev is not None and abs(when - prev) < READ_DEDUPE:
+                continue
+            last_read[clock] = when
         s.events.append(["skill", ts, name, "read", roots[name]])  # 5th field: .claude/.agents/.codex or ""
 
 
@@ -286,7 +297,11 @@ def _cached(path: Path, parser) -> Session:
     try:
         data = json.loads(cache.read_text())
         if data["stamp"] == stamp:
-            return Session(**data["session"])
+            cached = Session(**data["session"])
+            # Older Claude extractions omitted each prompt's own cwd. A session's
+            # first cwd is not evidence that every prompt belonged to that project.
+            if cached.runtime != "claude" or all(len(e) > 3 for e in cached.events if e[0] == "user"):
+                return cached
     except (OSError, ValueError, KeyError, TypeError):
         pass
     sess = parser(path)

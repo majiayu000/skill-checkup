@@ -11,6 +11,7 @@ from .config import Config
 from .i18n import T
 from .inventory import Root, Skill
 from .turns import Turn
+from .visibility import LocalVisibility
 
 KINDS = ["dead-link", "frontmatter", "diverged", "deprecated-root", "dead-path", "missing-tool", "known"]
 HIGH = {"dead-link", "frontmatter", "diverged", "deprecated-root"}
@@ -30,6 +31,7 @@ class Inputs:
     lang: str = "en"
     show_examples: bool = False
     overlap_threshold: float = 0.32
+    local_visibility: LocalVisibility | None = None
 
 
 @dataclass
@@ -47,7 +49,18 @@ def build(inp: Inputs) -> Result:
     auto = [s for s in inp.sessions if s.automated]
     findings = broken.check(skills, inp.roots, inp.config)
     clusters = overlap.find(skills, inp.overlap_threshold)
-    misses = {k: v for k, v in behavior.missed(skills, turns).items() if k in skills}
+    observed = {k: v for k, v in behavior.missed(skills, turns).items() if k in skills}
+    misses: dict[str, list[behavior.Miss]] = {}
+    visibility_matches: dict[tuple[str, str], list[behavior.Miss]] = {}
+    local = inp.local_visibility
+    modes = local.modes_for_skills(skills) if local else {}
+    for name, items in observed.items():
+        mode, same_description = modes.get(name, ("", False))
+        for miss in items:
+            if local and mode and local.limits(mode, same_description, miss):
+                visibility_matches.setdefault((name, mode), []).append(miss)
+            else:
+                misses.setdefault(name, []).append(miss)
     uses = {k: (use[k].uses if k in use else 0) for k in skills}
     budgets = budget.analyze(skills, uses, inp.budget_chars)
     fat = budget.fattest(skills)
@@ -205,7 +218,17 @@ def build(inp: Inputs) -> Result:
         if inp.show_examples:
             for m in misses[k][:3]:
                 w(f"  - {m.turn.ts[:10]} {m.turn.session.runtime}: “{behavior.snippet(m.turn.text)}”")
-    if misses and not inp.show_examples:
+    if visibility_matches:
+        w("\n### " + t("local_visibility") + "\n")
+        w(t("local_visibility_note") + "\n")
+        for (name, mode), matches in sorted(visibility_matches.items()):
+            kinds = Counter(m.kind for m in matches)
+            w(t("local_visibility_line", name=name, mode=mode, n=len(matches),
+                kinds=", ".join(f"{kind} {count}" for kind, count in kinds.items())))
+            if inp.show_examples:
+                for m in matches[:3]:
+                    w(f"  - {m.turn.ts[:10]} {m.turn.session.runtime}: “{behavior.snippet(m.turn.text)}”")
+    if (misses or visibility_matches) and not inp.show_examples:
         w("\n" + t("examples_hidden"))
     w("")
 
@@ -222,7 +245,7 @@ def build(inp: Inputs) -> Result:
         "typed_messages": len(turns),
         "findings": [{"skill": f.skill, "kind": f.kind, "code": f.code} for f in findings],
         "clusters": [c.members for c in clusters],
-        "missed": {k: len(v) for k, v in misses.items()},
+        "missed": {k: len(v) for k, v in observed.items()},
         "tiers": tiers,
         "uses": uses,
         "uses_by_runtime": {k: {"claude": c, "codex": x} for k, (c, x) in split.items()},
@@ -234,6 +257,12 @@ def build(inp: Inputs) -> Result:
                     for e in effects],
         "candidates": [{"sessions": c.sessions, "requests": len(c.turns), "covered_by": c.covered_by} for c in cands],
     }
+    if visibility_matches:
+        data["current_claude_local_visibility"] = [
+            {"skill": name, "mode": mode, "named": sum(m.kind == "named" for m in matches),
+             "similar": sum(m.kind == "similar" for m in matches)}
+            for (name, mode), matches in sorted(visibility_matches.items())
+        ]
     return Result("\n".join(L) + "\n", terminal + "\n", data)
 
 
@@ -250,6 +279,10 @@ def anonymize(data: dict) -> dict:
     out["findings"] = [{**f, "skill": alias(f["skill"])} for f in data["findings"]]
     out["clusters"] = [[alias(m) for m in c] for c in data["clusters"]]
     out["missed"] = {alias(k): v for k, v in data["missed"].items()}
+    if "current_claude_local_visibility" in data:
+        out["current_claude_local_visibility"] = [
+            {**v, "skill": alias(v["skill"])} for v in data["current_claude_local_visibility"]
+        ]
     out["tiers"] = {alias(k): v for k, v in data["tiers"].items()}
     out["uses"] = {alias(k): v for k, v in data["uses"].items()}
     out["uses_by_runtime"] = {alias(k): v for k, v in data.get("uses_by_runtime", {}).items()}
