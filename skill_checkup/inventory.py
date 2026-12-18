@@ -73,6 +73,7 @@ class Skill:
     skill_md: Path
     installs: list[Install] = field(default_factory=list)
     problems: list[tuple[str, dict]] = field(default_factory=list)  # (code, params)
+    body_line_offset: int = 0  # lines removed before the body, including blank lines
 
     @property
     def roots(self) -> list[str]:
@@ -170,7 +171,8 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
             skill = skills.get(key)
             if skill is None:
                 skill = Skill(name=key, description=fm.get("description", ""), frontmatter=fm,
-                              body=body, skill_md=skill_md)
+                              body=body, skill_md=skill_md,
+                              body_line_offset=text.count("\n", 0, len(text) - len(body)))
                 skill.problems.extend(_frontmatter_problems(entry.name, fm.get("name") or entry.name, fm, text))
                 skills[key] = skill
             skill.installs.append(install)

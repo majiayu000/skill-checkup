@@ -149,7 +149,7 @@ def _paths(s: Skill, deprecated: list[Path]) -> list[Finding]:
     # A path the skill writes anywhere is an output everywhere (e.g. a draft later copied with cp).
     outputs = {m.group(1) for i, line in enumerate(lines) for m in PATH_RE.finditer(line)
                if _write_context(lines, i, line[: m.start()])}
-    for lineno, line in enumerate(lines, start=1):
+    for lineno, line in enumerate(lines, start=1 + s.body_line_offset):
         for m in PATH_RE.finditer(line):
             raw = m.group(1)
             if raw in seen or PLACEHOLDER_RE.search(raw) or "/tmp/" in raw:
@@ -188,7 +188,7 @@ def _tools(s: Skill) -> list[Finding]:
     for m in FENCE_RE.finditer(s.body):
         if m.group(1).lower() not in SHELL_LANGS:
             continue
-        start = s.body[: m.start()].count("\n") + 2
+        start = s.body_line_offset + s.body.count("\n", 0, m.start()) + 2
         heredoc, prev, quoted = None, "", None
         for offset, line in enumerate(m.group(2).splitlines()):
             if quoted:  # inside a multi-line `python3 -c "..."` or `awk '...'` program

@@ -35,7 +35,9 @@ def _load(args):
 def cmd_report(args) -> int:
     behavior.MISS_THRESHOLD = args.miss_threshold
     roots, skills, sess, typed = _load(args)
-    if not skills:
+    # A root with only broken links or incomplete folders still needs a report.
+    from . import broken
+    if not skills and not broken.check(skills, roots):
         home = Path.home()
         looked = [home / ".claude/skills", home / ".agents/skills", home / ".codex/skills",
                   Path.cwd() / ".claude/skills", Path.cwd() / ".agents/skills"]
