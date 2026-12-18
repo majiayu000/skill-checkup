@@ -90,19 +90,29 @@ def cmd_replay(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--since", type=int, default=90, help="days of session logs to read (default 90)")
-    common.add_argument("--no-claude", action="store_true", help="skip Claude Code logs")
-    common.add_argument("--no-codex", action="store_true", help="skip Codex logs")
-    common.add_argument("--lang", choices=["en", "zh"], default=_default_lang(), help="report language")
-    common.add_argument("--show-examples", action="store_true",
+def _common_options(parser: argparse.ArgumentParser, *, subcommand: bool = False) -> None:
+    # A subparser's defaults would overwrite explicitly set root options.
+    # Only assign a value on the subparser if the option appears there.
+    def default(value):
+        return argparse.SUPPRESS if subcommand else value
+
+    parser.add_argument("--since", type=int, default=default(90),
+                        help="days of session logs to read (default 90)")
+    parser.add_argument("--no-claude", action="store_true", default=default(False),
+                        help="skip Claude Code logs")
+    parser.add_argument("--no-codex", action="store_true", default=default(False), help="skip Codex logs")
+    parser.add_argument("--lang", choices=["en", "zh"], default=default(_default_lang()),
+                        help="report language")
+    parser.add_argument("--show-examples", action="store_true", default=default(False),
                         help="include up to three of your own requests per item (local only)")
-    common.add_argument("--sweep-reads", type=int, default=sessions.AUDIT_DISTINCT_READS,
+    parser.add_argument("--sweep-reads", type=int, default=default(sessions.AUDIT_DISTINCT_READS),
                         help="skills read in one Codex turn that count as an inventory sweep (default 8)")
 
-    p = argparse.ArgumentParser(prog="skill-checkup", description=__doc__, parents=[common],
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="skill-checkup", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    _common_options(p)
     p.add_argument("--out", default=DEFAULT_OUT, help=f"Markdown report path, or - for stdout (default {DEFAULT_OUT})")
     p.add_argument("--json", help="also write the full data as JSON")
     p.add_argument("--summary-json", help="write counts only, safe to share")
@@ -115,7 +125,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_report)
 
     sub = p.add_subparsers(dest="cmd")
-    rp = sub.add_parser("replay", parents=[common], help="score a skill description against your real requests")
+    rp = sub.add_parser("replay", help="score a skill description against your real requests")
+    _common_options(rp, subcommand=True)
     rp.add_argument("skill")
     rp.add_argument("--description", help="candidate description text")
     rp.add_argument("--description-file", help="file containing the candidate description")
