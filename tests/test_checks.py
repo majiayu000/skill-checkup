@@ -92,6 +92,21 @@ def test_claude_parse_turns_and_filters(tmp_path):
     assert ts[-2].interrupted and ts[-2].corrected_next
 
 
+def test_claude_malformed_tool_inputs_do_not_hide_valid_uses(tmp_path):
+    f = tmp_path / "s.jsonl"
+    ts = "2026-10-01T00:00:00Z"
+    f.write_text(_claude_line(type="assistant", timestamp=ts, message={"content": [
+        {"type": "tool_use", "name": "Skill", "input": "not an object"},
+        {"type": "tool_use", "name": "Skill", "input": {"skill": "tidy-notes"}},
+        {"type": "tool_use", "name": "Read", "input": ["/h/.agents/skills/ignored/SKILL.md"]},
+        {"type": "tool_use", "name": "Read", "input": {"file_path": "/h/.agents/skills/from-file/SKILL.md"}},
+    ]}), encoding="utf-8")
+    assert sessions.parse_claude(f).events == [
+        ["skill", ts, "tidy-notes", "tool"],
+        ["skill", ts, "from-file", "read", "agents"],
+    ]
+
+
 def test_codex_audit_sweep(tmp_path):
     f = tmp_path / "rollout-2026-10-01T00-00-00-00000000-0000-0000-0000-000000000000.jsonl"
     lines = [json.dumps({"type": "session_meta", "payload": {"id": "abc", "originator": "codex_exec"}})]
