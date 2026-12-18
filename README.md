@@ -142,6 +142,10 @@ Round 3 leans on "Unused" (9 / 9), the most mechanical check; the heuristic sect
 ## Limits
 
 - Similarity is lexical (Chinese is split into character pairs). It ranks candidates; it is not a verdict. It misses overlap across languages (a Chinese request and an English description) and can flag templated descriptions that share boilerplate.
+- For Claude Code requests whose recorded working directory exactly matches this project, the appendix separately shows matches qualified by a current [project-local skill visibility setting](https://code.claude.com/docs/en/skills#override-skill-visibility-from-settings).
+  This only covers unambiguous first-party names in `.claude/settings.local.json`; it does not reconstruct earlier settings, apply other settings scopes, or change the file inventory and Codex counts.
+  A description match is not qualified when its description comes from a different copy and differs from the Claude copy.
+  The JSON `missed` count retains all observations; `current_claude_local_visibility`, when present, counts the qualified subset.
 - Thresholds were tuned on one person's logs.
 - The budget estimate follows the rule documented at code.claude.com/docs/en/skills (1% of the context window, least-used descriptions dropped first) and assumes about 4 characters per token. On a 1M-token model most setups fit; `/context` shows the measured figure.
 - Usage counts only this machine's logs. A skill used on another machine looks unused here.

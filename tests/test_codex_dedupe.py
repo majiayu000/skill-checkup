@@ -22,6 +22,77 @@ def parse(tmp_path, lines):
     return sessions.parse_codex(path)
 
 
+def test_codex_command_string_and_argv_count_the_same_read(tmp_path):
+    ts = "2026-10-01T00:00:00Z"
+    cmd = "cat ~/.agents/skills/tidy-notes/SKILL.md"
+    lines = [json.dumps({"type": "event_msg", "timestamp": ts, "payload": {
+        "type": "item_completed", "item": {"type": "CommandExecution", "command": command},
+    }}) + "\n" for command in (cmd, ["sh", "-c", cmd])]
+    expected = [["skill", ts, "tidy-notes", "read", "agents"]]
+    for line in lines:
+        assert parse(tmp_path, [line]).events == expected
+    assert parse(tmp_path, lines).events == expected
+
+
+def test_codex_ignores_non_command_payloads(tmp_path):
+    path = "skills/ignored/SKILL.md"
+    lines = [json.dumps({"type": "event_msg", "payload": {
+        "type": "item_completed", "item": {"type": "CommandExecution", "command": command},
+    }}) + "\n" for command in ({path: True}, [dict(path=path)], 42, None)]
+    assert parse(tmp_path, lines).events == []
+
+
+def test_codex_refreshes_v8_cache_that_missed_string_commands(tmp_path):
+    path = tmp_path / "s.jsonl"
+    ts = "2026-10-01T00:00:00Z"
+    path.write_text(json.dumps({"type": "event_msg", "timestamp": ts, "payload": {
+        "type": "item_completed", "item": {"type": "CommandExecution",
+                                          "command": "cat ~/.agents/skills/tidy-notes/SKILL.md"},
+    }}) + "\n", encoding="utf-8")
+    with patch.dict("os.environ", {"XDG_CACHE_HOME": str(tmp_path / "cache")}):
+        with patch.object(sessions, "CACHE_VERSION", "v8"):
+            old = sessions.Session("codex", "s", "", str(path))
+            sessions._cached(path, lambda _: old)
+        restored = sessions._cached(path, sessions.parse_codex)
+    assert restored.events == [["skill", ts, "tidy-notes", "read", "agents"]]
+
+
+def test_codex_command_reads_dedupe_within_matching_clock_types(tmp_path):
+    path = "cat ~/.agents/skills/tidy-notes/SKILL.md"
+    timestamps = [
+        "2026-10-01T10:00:00Z",
+        "2026-10-01T06:10:00",
+        "2026-10-01T06:00:00-04:00",  # same instant as the first read
+        "2026-10-01T06:10:00",  # same unzoned timestamp as the second read
+        "2026-10-01T10:05:00+00:00",  # exactly five minutes after the first read
+    ]
+    for command in (path, ["sh", "-c", path]):
+        lines = [json.dumps({"type": "event_msg", "timestamp": ts, "payload": {
+            "type": "item_completed", "item": {"type": "CommandExecution", "command": command},
+        }}) + "\n" for ts in timestamps]
+        assert parse(tmp_path, lines).events == [
+            ["skill", timestamps[i], "tidy-notes", "read", "agents"] for i in (0, 1, 4)
+        ]
+
+
+def test_codex_out_of_order_command_reads_respect_dedupe_window(tmp_path):
+    path = "cat ~/.agents/skills/tidy-notes/SKILL.md"
+    timestamps = [
+        "2026-10-01T14:00:00Z",
+        "2026-10-01T10:00:00Z",  # a distant older timestamp is a separate read
+        "2026-10-01T10:00:00Z",  # a copy of that older read
+        "2026-10-01T09:58:00Z",  # near the last recorded read
+        "2026-10-01T09:55:00Z",  # exactly five minutes earlier
+    ]
+    for command in (path, ["sh", "-c", path]):
+        lines = [json.dumps({"type": "event_msg", "timestamp": ts, "payload": {
+            "type": "item_completed", "item": {"type": "CommandExecution", "command": command},
+        }}) + "\n" for ts in timestamps]
+        assert parse(tmp_path, lines).events == [
+            ["skill", timestamps[i], "tidy-notes", "read", "agents"] for i in (0, 1, 4)
+        ]
+
+
 def test_repeated_codex_requests_at_distinct_timestamps(tmp_path):
     first, second = "2026-10-01T00:00:00Z", "2026-10-01T00:01:00Z"
     for a in ("user_message", "item_completed"):
