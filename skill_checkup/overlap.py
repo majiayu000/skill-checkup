@@ -28,10 +28,14 @@ def _mentions(s: Skill, name: str) -> bool:
 def _routes_to(s: Skill, name: str) -> bool:
     """The description sends some requests to `name`. A one-word name such as `codex` is usually
     the product, so it only counts when quoted or right after a routing word."""
-    text, n = s.description.lower(), re.escape(name.lower())
+    text, target = s.description.lower(), name.lower()
+    if target not in text:
+        return False
+    n = re.escape(target)
+    # Hyphens are part of a skill ID; adjacent CJK prose is not.
     if "-" in name:
-        return name.lower() in text
-    return bool(re.search(rf"`{n}`|(?:走|改用|转到|交给|\buse|\bsee|\bvia)\s*`?{n}\b", text))
+        return bool(re.search(rf"(?<![a-z0-9_-]){n}(?![a-z0-9_-])", text))
+    return bool(re.search(rf"`{n}`|(?:走|改用|转到|交给|\b(?:use|see|via)\b)\s*`?{n}(?![a-z0-9_-])", text))
 
 
 def bounded(a: Skill, b: Skill) -> bool:
