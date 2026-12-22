@@ -32,10 +32,10 @@ def _routes_to(s: Skill, name: str) -> bool:
     if target not in text:
         return False
     n = re.escape(target)
+    # Hyphens are part of a skill ID; adjacent CJK prose is not.
     if "-" in name:
-        # Hyphens are part of the skill ID; adjacent CJK prose is not.
         return bool(re.search(rf"(?<![a-z0-9_-]){n}(?![a-z0-9_-])", text))
-    return bool(re.search(rf"`{n}`|(?:走|改用|转到|交给|\b(?:use|see|via)\b)\s*`?{n}\b(?!-)", text))
+    return bool(re.search(rf"`{n}`|(?:走|改用|转到|交给|\b(?:use|see|via)\b)\s*`?{n}(?![a-z0-9_-])", text))
 
 
 def bounded(a: Skill, b: Skill) -> bool:

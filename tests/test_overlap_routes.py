@@ -16,6 +16,8 @@ from skill_checkup.overlap import find
     ("notes", "use notes-export", True),
     ("notes", "use notes.", False),
     ("notes", "see `notes`", False),
+    ("notes", "改用notes处理", False),
+    ("notes", "改用notes-export处理", True),
     ("team:notes", "use team:notes-export", True),
     ("team:notes", "use team:notes.", False),
 ])
