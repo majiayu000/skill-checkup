@@ -183,23 +183,30 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
                 skill = Skill(name=key, description=fm.get("description", ""), frontmatter=fm,
                               body=body, skill_md=skill_md,
                               body_line_offset=text.count("\n", 0, len(text) - len(body)))
-                skill.problems.extend(_frontmatter_problems(entry.name, fm.get("name") or entry.name, fm, text))
+                skill.problems.extend(_frontmatter_problems(entry.name, fm, text))
                 skills[key] = skill
             skill.installs.append(install)
     return skills
 
 
-def _frontmatter_problems(dirname: str, name: str, fm: dict[str, str], text: str) -> list[tuple[str, dict]]:
+def _frontmatter_problems(dirname: str, fm: dict[str, str], text: str) -> list[tuple[str, dict]]:
     """Checks from the agentskills.io SKILL.md spec."""
-    if not FRONTMATTER_DELIMITER.match(text):
+    opening = FRONTMATTER_DELIMITER.match(text)
+    if opening is None:
         return [("fm_missing", {})]
     out = []
     if not fm.get("description"):
         out.append(("fm_no_description", {}))
     elif len(fm["description"]) > 1024:
         out.append(("fm_description_long", {"n": len(fm["description"])}))
-    if name != dirname:
-        out.append(("fm_name_mismatch", {"name": name, "dir": dirname}))
-    if len(name) > 64:
-        out.append(("fm_name_long", {}))
+    name = fm.get("name", "")
+    if not name.strip():
+        # Do not diagnose fields in an unterminated block.
+        if FRONTMATTER_DELIMITER.search(text, opening.end()) is not None:
+            out.append(("fm_no_name", {}))
+    else:
+        if name != dirname:
+            out.append(("fm_name_mismatch", {"name": name, "dir": dirname}))
+        if len(name) > 64:
+            out.append(("fm_name_long", {}))
     return out
