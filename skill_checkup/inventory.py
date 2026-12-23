@@ -100,6 +100,27 @@ class Skill:
 FRONTMATTER_DELIMITER = re.compile(r"^---[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
 
 
+def _strip_scalar_comment(value: str) -> str:
+    """Strip YAML inline comments outside the supported scalar's quotes."""
+    quote = value[0] if value.startswith(("'", '"')) else None
+    i = 1 if quote else 0
+    while i < len(value):
+        ch = value[i]
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and value[i + 1:i + 2] == "'":
+                    i += 2
+                    continue
+                quote = None
+        elif ch == "#" and (i == 0 or value[i - 1].isspace()):
+            return value[:i].rstrip()
+        i += 1
+    return value
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Minimal YAML subset: scalar keys, quoted strings and `>`/`|` blocks."""
     opening = FRONTMATTER_DELIMITER.match(text)
@@ -122,7 +143,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         if ":" not in line or line.startswith((" ", "\t", "#")):
             continue
         key, _, val = line.partition(":")
-        key, val = key.strip(), val.strip()
+        key, val = key.strip(), _strip_scalar_comment(val.strip())
         if val in (">", "|", ">-", "|-", ">+", "|+"):
             block, buf = True, []
             continue
