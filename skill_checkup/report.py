@@ -62,7 +62,10 @@ def build(inp: Inputs) -> Result:
             else:
                 misses.setdefault(name, []).append(miss)
     uses = {k: (use[k].uses if k in use else 0) for k in skills}
-    budgets = budget.analyze(skills, uses, inp.budget_chars)
+    # Only Claude invocations determine the Claude listing's drop order.
+    # Combined counts remain the report's overall usage totals.
+    claude_uses = {k: u.by_runtime.get("claude", 0) for k, u in use.items()}
+    budgets = budget.analyze(skills, claude_uses, inp.budget_chars)
     fat = budget.fattest(skills)
     # Silent matches measured 0/6 in a hand check, so they stay out of tiers, totals and actions.
     tiers = {k: usage.tier(s, use.get(k)) for k, s in skills.items()}
@@ -75,7 +78,7 @@ def build(inp: Inputs) -> Result:
 
     claude_budget = next(b for b in budgets if b.runtime == "claude")
     big_chars = int(1_000_000 * 0.01 * 4)  # the same rule for a 1M-token window
-    big_budget = next(b for b in budget.analyze(skills, uses, big_chars) if b.runtime == "claude")
+    big_budget = next(b for b in budget.analyze(skills, claude_uses, big_chars) if b.runtime == "claude")
     in_cluster = {m for c in clusters for m in c.members}
     archive = sorted(k for k, v in tiers.items() if v == "unused" and k not in in_cluster)
     hi = [f for f in findings if f.kind in HIGH]
