@@ -142,11 +142,16 @@ def dir_digest(path: Path) -> str:
             if name.endswith(".pyc") or name == ".DS_Store":
                 continue
             fp = Path(dirpath, name)
-            h.update(str(fp.relative_to(path)).encode())
+            # NUL terminates the relative path (it cannot occur in a filename).
+            # A tagged, fixed-size content hash also separates files and distinguishes
+            # unreadable content from a literal file containing the old sentinel.
+            h.update(str(fp.relative_to(path)).encode() + b"\0")
             try:
-                h.update(fp.read_bytes())
+                content = hashlib.sha256(fp.read_bytes()).digest()
             except OSError:
-                h.update(b"<unreadable>")
+                h.update(b"\0")
+            else:
+                h.update(b"\1" + content)
     return h.hexdigest()[:16]
 
 
