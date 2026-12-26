@@ -67,6 +67,8 @@ def build(inp: Inputs) -> Result:
     claude_uses = {k: u.by_runtime.get("claude", 0) for k, u in use.items()}
     budgets = budget.analyze(skills, claude_uses, inp.budget_chars)
     fat = budget.fattest(skills)
+    # Only skills visible to Claude can relieve its listing-budget pressure.
+    claude_fat = budget.fattest({k: s for k, s in skills.items() if "claude" in s.runtimes})
     # Silent matches measured 0/6 in a hand check, so they stay out of tiers, totals and actions.
     tiers = {k: usage.tier(s, use.get(k)) for k, s in skills.items()}
     effects = behavior.effect(turns)
@@ -88,7 +90,7 @@ def build(inp: Inputs) -> Result:
     if claude_budget.remaining_over_budget:
         budget_glance = t("row_fat_names_over", dropped=dropped, over=claude_budget.remaining_over_budget)
     elif dropped:
-        budget_glance = t("row_fat", fat=len(fat), chars=budget.FAT_CHARS, dropped=dropped)
+        budget_glance = t("row_fat", fat=len(claude_fat), chars=budget.FAT_CHARS, dropped=dropped)
     else:
         budget_glance = t("row_fat_none", ctx=inp.context_tokens)
 
@@ -121,7 +123,7 @@ def build(inp: Inputs) -> Result:
         acts.append(t(key, name=o.skill, idle=t("rt." + o.idle_runtime), busy=t("rt." + o.busy_runtime),
                       n=o.busy_uses, roots=", ".join(o.removable)))
     if claude_budget.dropped:
-        for name, n in fat[:5]:
+        for name, n in claude_fat[:5]:
             acts.append(t("act_trim", name=name, n=n))
     if archive:
         acts.append(t("act_archive", names=", ".join(f"`{a}`" for a in archive)))

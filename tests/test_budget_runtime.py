@@ -32,3 +32,29 @@ def test_claude_drop_estimate_ignores_codex_usage(tmp_path, claude_count, codex_
     assert result.data["budget"][0]["dropped"] == [expected]
     assert result.data["budget"][1]["dropped"] == []
     assert f"Descriptions likely dropped at 10,000 tokens (least used first): `{expected}`" in result.markdown
+
+
+def test_claude_trim_actions_only_recommend_claude_visible_skills(tmp_path):
+    roots = []
+    for runtime, entries in (
+        ("claude", {"claude-heavy": 550}),
+        ("codex", {f"codex-heavy-{i}": 600 + i for i in range(6)}),
+    ):
+        root = tmp_path / runtime
+        roots.append(inventory.Root(runtime, root, frozenset({runtime})))
+        for name, size in entries.items():
+            folder = root / name
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: {'x' * size}\n---\n",
+                encoding="utf-8",
+            )
+    result = report.build(report.Inputs(
+        inventory.discover(roots), roots, [], [], 30, 100, 10000, config.Config()
+    ))
+    assert result.data["budget"][0]["dropped"] == ["claude-heavy"]
+    assert "1 are over 500 chars" in result.markdown
+    assert "- [ ] Shorten the description of `claude-heavy` (550 chars)" in result.markdown
+    assert "- [ ] Shorten the description of `codex-heavy-" not in result.markdown
+    # The all-runtime informational list should retain the Codex entries.
+    assert "- `codex-heavy-5` 605 chars" in result.markdown
