@@ -51,9 +51,13 @@ class RuntimeBudget:
 
 def listing_text(s: Skill) -> str:
     text = s.description
-    if s.frontmatter.get("when_to_use"):
-        text = f"{text} {s.frontmatter['when_to_use']}"
-    return text[:PER_SKILL_CAP]
+    if len(text) >= PER_SKILL_CAP:
+        return text[:PER_SKILL_CAP]
+    when = s.frontmatter.get("when_to_use")
+    if when:
+        when_text = when if type(when) is str else f"{when}"
+        return f"{text} {when_text[:PER_SKILL_CAP - len(text) - 1]}"
+    return text
 
 
 def analyze(skills: dict[str, Skill], uses: dict[str, int], budget_chars: int) -> list[RuntimeBudget]:
