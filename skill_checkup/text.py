@@ -6,6 +6,7 @@ lower-cased words. Good enough to rank candidates; never a final verdict.
 
 from __future__ import annotations
 
+import heapq
 import math
 import re
 from collections import Counter
@@ -76,7 +77,12 @@ class Corpus:
         if not v:
             return []
         scored = ((k, self.cosine(v, self.vecs[k])) for k in self.keys)
-        return sorted((s for s in scored if s[1] > 0), key=lambda s: -s[1])[:top]
+        positive = (s for s in scored if s[1] > 0)
+        if top < 0:
+            # Preserve slicing semantics for callers passing a negative limit.
+            return sorted(positive, key=lambda s: -s[1])[:top]
+        # nlargest uses a bounded heap and preserves input order for equal scores.
+        return heapq.nlargest(top, positive, key=lambda s: s[1])
 
 
 def approx_tokens(text: str) -> int:
