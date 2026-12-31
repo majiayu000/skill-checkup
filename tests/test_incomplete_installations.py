@@ -52,3 +52,33 @@ def test_truly_empty_or_managed_only_root_keeps_guidance(tmp_path, monkeypatch, 
     assert main(["--no-claude", "--no-codex", "--lang", "en", "--out", "empty.md"]) == 0
     assert "No skills found" in capsys.readouterr().out
     assert not (tmp_path / "empty.md").exists()
+
+
+def test_skill_md_directory_alone_gets_a_report(tmp_path, monkeypatch):
+    root = setup_home(tmp_path, monkeypatch)
+    (root / "wrong" / "SKILL.md").mkdir(parents=True)
+
+    assert main(["--no-claude", "--no-codex", "--lang", "en", "--out", "full.md",
+                 "--json", "full.json"]) == 0
+    report = (tmp_path / "full.md").read_text()
+    assert "`wrong`" in report and "not a regular file" in report
+    data = json.loads((tmp_path / "full.json").read_text())
+    assert data["skills"] == 0
+    assert [(f["skill"], f["code"]) for f in data["findings"]] == [("wrong", "no_skill_md")]
+
+
+def test_skill_md_directory_reported_alongside_valid_file_link(tmp_path, monkeypatch):
+    root = setup_home(tmp_path, monkeypatch)
+    (root / "wrong" / "SKILL.md").mkdir(parents=True)
+    (root / "linked").mkdir()
+    target = tmp_path / "doc.md"
+    target.write_text("---\nname: linked\ndescription: Sort rows by date\n---\nSort rows.")
+    (root / "linked" / "SKILL.md").symlink_to(target)
+
+    assert main(["--no-claude", "--no-codex", "--lang", "zh", "--out", "full.md",
+                 "--json", "full.json"]) == 0
+    report = (tmp_path / "full.md").read_text()
+    assert "`wrong`" in report and "不是普通文件" in report
+    data = json.loads((tmp_path / "full.json").read_text())
+    assert data["skills"] == 1
+    assert [(f["skill"], f["code"]) for f in data["findings"]] == [("wrong", "no_skill_md")]
