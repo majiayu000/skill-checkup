@@ -125,7 +125,7 @@ def _dangling(roots: list[Root]) -> list[Finding]:
             if entry.is_symlink() and not entry.exists():
                 out.append(Finding(entry.name, "dead-link", "dangling_link",
                                    {"root": root.label, "target": str(entry.readlink())}))
-            elif entry.is_dir() and not (entry / "SKILL.md").exists():
+            elif entry.is_dir() and not (entry / "SKILL.md").is_file():
                 out.append(Finding(entry.name, "dead-link", "no_skill_md", {"root": root.label}))
     return out
 
