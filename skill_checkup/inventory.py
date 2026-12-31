@@ -221,7 +221,7 @@ def _frontmatter_problems(dirname: str, fm: dict[str, str], text: str) -> list[t
     if opening is None:
         return [("fm_missing", {})]
     out = []
-    if not fm.get("description"):
+    if not fm.get("description", "").strip():
         out.append(("fm_no_description", {}))
     elif len(fm["description"]) > 1024:
         out.append(("fm_description_long", {"n": len(fm["description"])}))
