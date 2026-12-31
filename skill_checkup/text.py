@@ -6,6 +6,7 @@ lower-cased words. Good enough to rank candidates; never a final verdict.
 
 from __future__ import annotations
 
+import heapq
 import math
 import re
 from collections import Counter
@@ -56,7 +57,15 @@ class Corpus:
     def _weigh(self, counts: Counter[str]) -> dict[str, float]:
         vec = {t: (1 + math.log(c)) * self.idf.get(t, 0.0) for t, c in counts.items()}
         norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
-        return {t: v / norm for t, v in vec.items() if v}
+        # Normalize in place instead of retaining a second full dictionary.
+        # Iterate the separate counts mapping so zero-weight terms can be removed.
+        for t in counts:
+            v = vec[t]
+            if v:
+                vec[t] = v / norm
+            else:
+                del vec[t]
+        return vec
 
     def vector(self, text: str) -> dict[str, float]:
         return self._weigh(Counter(t for t in tokens(text) if t in self.idf))
@@ -76,7 +85,12 @@ class Corpus:
         if not v:
             return []
         scored = ((k, self.cosine(v, self.vecs[k])) for k in self.keys)
-        return sorted((s for s in scored if s[1] > 0), key=lambda s: -s[1])[:top]
+        positive = (s for s in scored if s[1] > 0)
+        if top < 0:
+            # Preserve slicing semantics for callers passing a negative limit.
+            return sorted(positive, key=lambda s: -s[1])[:top]
+        # nlargest uses a bounded heap and preserves input order for equal scores.
+        return heapq.nlargest(top, positive, key=lambda s: s[1])
 
 
 def approx_tokens(text: str) -> int:
