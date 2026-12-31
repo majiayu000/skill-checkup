@@ -56,7 +56,15 @@ class Corpus:
     def _weigh(self, counts: Counter[str]) -> dict[str, float]:
         vec = {t: (1 + math.log(c)) * self.idf.get(t, 0.0) for t, c in counts.items()}
         norm = math.sqrt(sum(v * v for v in vec.values())) or 1.0
-        return {t: v / norm for t, v in vec.items() if v}
+        # Normalize in place instead of retaining a second full dictionary.
+        # Iterate the separate counts mapping so zero-weight terms can be removed.
+        for t in counts:
+            v = vec[t]
+            if v:
+                vec[t] = v / norm
+            else:
+                del vec[t]
+        return vec
 
     def vector(self, text: str) -> dict[str, float]:
         return self._weigh(Counter(t for t in tokens(text) if t in self.idf))
