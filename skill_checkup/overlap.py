@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from itertools import combinations
 
 from .inventory import Skill
 from .text import Corpus
@@ -73,7 +74,12 @@ def find(skills: dict[str, Skill], threshold: float = 0.32) -> list[Cluster]:
             groups.append({a, b})
             placed.update((a, b))
     clusters = []
+    order = {name: i for i, name in enumerate(keys)}
     for g in groups:
-        pairs = sorted((p for k, p in sims.items() if k <= g), key=lambda p: -p[2])
+        # Complete-link grouping guarantees every pair in g is present. Use
+        # corpus order to preserve the original insertion order for tied scores.
+        members = sorted(g, key=order.__getitem__)
+        pairs = sorted((sims[frozenset(pair)] for pair in combinations(members, 2)),
+                       key=lambda p: -p[2])
         clusters.append(Cluster(sorted(g), pairs))
     return sorted(clusters, key=lambda c: -c.pairs[0][2])
