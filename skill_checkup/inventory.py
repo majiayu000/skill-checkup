@@ -258,6 +258,7 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
     depth = 0
     block = False
     pending_indent = None
+    pending_property = False
     item_pattern = re.compile(r"-(?:[ \t]+|\r?$)")
     for number, line in enumerate(head.split("\n")):
         if block and (not line.strip() or line.startswith((" ", "\t"))):
@@ -272,9 +273,10 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
             indent = len(line) - len(stripped)
             item = item_pattern.match(line, indent)
             pending = pending_indent is not None and (
-                indent > pending_indent or (indent == pending_indent and item)
+                indent > pending_indent or (indent == pending_indent and (item or pending_property))
             )
             pending_indent = None
+            pending_property = False
             # Only start scanning at a value, never mid-plain-scalar (Don't, [etc]).
             i = indent
             # A standalone dash introduces a node on a later line. Compact
@@ -300,6 +302,7 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
 
             # YAML permits one tag and one anchor before a node. A property
             # alone on a line can also introduce a value on the next line.
+            property_start = i
             for _ in range(2):
                 prop = re.match(r"[!&]\S+(?:[ \t]+|\r?$)", line[i:])
                 if not prop:
@@ -307,6 +310,10 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
                 i += prop.end()
             if not line[i:].strip() or line[i:].startswith("#"):
                 pending_indent = indent
+                # A property on its own continuation line is not a new
+                # mapping key or sequence item. Its node can start at that
+                # same indentation; an empty key or dash cannot.
+                pending_property = i > property_start and not (field or item)
                 continue
             block = line.startswith(("|", ">"), i)
         start = True
