@@ -6,8 +6,11 @@ import hashlib
 import json
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .layout import entries
 
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".git", ".venv"}
 
@@ -17,6 +20,10 @@ class Root:
     label: str  # shown in reports, e.g. "claude", "project:.agents", "plugin:superpowers"
     path: Path
     runtimes: frozenset[str]  # which agents load skills from here: "claude", "codex"
+
+    @property
+    def grouped(self) -> bool:
+        return self.label in {"agents", "codex", "project:.agents"} and self.runtimes == {"codex"}
 
 
 def default_roots(home: Path | None = None, cwd: Path | None = None) -> list[Root]:
@@ -155,10 +162,22 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return data, body
 
 
+def _points_back(folder: Path) -> bool:
+    """os.walk with followlinks=True does not detect directory cycles."""
+    if not folder.is_symlink():
+        return False
+    try:
+        target = folder.resolve(strict=True)
+        return any(parent.resolve() == target for parent in folder.parents)
+    except (OSError, RuntimeError):
+        return True
+
+
 def dir_digest(path: Path) -> str:
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(path, followlinks=True):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                             and not _points_back(Path(dirpath, d)))
         for name in sorted(filenames):
             if name.endswith(".pyc") or name == ".DS_Store":
                 continue
@@ -182,13 +201,15 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
         if not root.path.is_dir():
             continue
         plugin = root.label.startswith("plugin:")
-        for entry in sorted(root.path.iterdir()):
-            skill_md = entry / "SKILL.md"
-            if entry.name.startswith(".") or not skill_md.is_file():
+        for entry, status in entries(root.path, root.grouped):
+            if status != "skill":
                 continue
+            skill_md = entry / "SKILL.md"
             try:
                 text = skill_md.read_text(encoding="utf-8", errors="replace")
             except OSError:
+                if root.grouped:
+                    warnings.warn(f"Incomplete skill scan under {root.path}: unreadable SKILL.md")
                 continue
             fm, body = parse_frontmatter(text)
             key = entry.name

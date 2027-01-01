@@ -10,6 +10,7 @@ from pathlib import Path
 from .config import Config
 from .i18n import T
 from .inventory import Root, Skill
+from .layout import entries
 
 HOME = Path.home()
 
@@ -119,14 +120,14 @@ def _dangling(roots: list[Root]) -> list[Finding]:
     for root in roots:
         if not root.path.is_dir() or root.label.startswith("plugin:"):
             continue
-        for entry in root.path.iterdir():
-            if entry.name.startswith(".") or entry.name in MANAGED_ENTRIES:
+        for entry, status in entries(root.path, root.grouped):
+            relative = entry.relative_to(root.path)
+            if status == "skill" or relative.parts[0] in MANAGED_ENTRIES:
                 continue
-            if entry.is_symlink() and not entry.exists():
-                out.append(Finding(entry.name, "dead-link", "dangling_link",
-                                   {"root": root.label, "target": str(entry.readlink())}))
-            elif entry.is_dir() and not (entry / "SKILL.md").is_file():
-                out.append(Finding(entry.name, "dead-link", "no_skill_md", {"root": root.label}))
+            params = {"root": root.label}
+            if status == "dangling_link":
+                params["target"] = str(entry.readlink())
+            out.append(Finding(str(relative), "dead-link", status, params))
     return out
 
 
