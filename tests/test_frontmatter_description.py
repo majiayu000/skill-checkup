@@ -99,3 +99,37 @@ def test_description_colon_report(tmp_path, lang, detail, fix):
     assert detail in result.stdout
     assert fix in result.stdout
     assert 'description: "Use when: mail"' in result.stdout
+
+
+@pytest.mark.parametrize("head", [
+    'description: "First line\ndescription: nested: text\n  ending"',
+    'description: good\nother: "First line\ndescription: nested: text\n  ending"',
+    'description: good\nother: ["First line\ndescription: nested: text\n  ending"]',
+    "description: good\nother: 'Don''t\ndescription: nested: text\n  panic'",
+    'description: good\nother: [one,\n  {"key": "say \\"hello\\"\ndescription: nested: text\n  ending"}]',
+])
+def test_description_like_text_in_quoted_continuation(tmp_path, head):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        f"---\nname: demo\n{head}\n---\nBody\n", encoding="utf-8"
+    )
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])["demo"]
+    assert not skill.problems
+
+
+@pytest.mark.parametrize("prefix", [
+    'other: "first\n  ending" # "',
+    "other: [one, 'don''t\n  panic']",
+    'other: Don\'t quote "this',
+    'other: |\n  sample: "not a quote',
+    'other: plain [text # "',
+])
+def test_bad_description_after_other_field(tmp_path, prefix):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        f"---\nname: demo\n{prefix}\ndescription: bad: plain\n---\nBody\n", encoding="utf-8"
+    )
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])["demo"]
+    assert skill.problems == [("fm_description_colon", {})]
