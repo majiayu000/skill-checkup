@@ -43,3 +43,59 @@ def test_description_lint_preserves_declared_value(tmp_path, value, expected, pr
     skill = discover([Root("synthetic", root, frozenset({"claude"}))])["receipts"]
     assert skill.description == skill.installs[0].description == expected
     assert [code for code, _ in skill.problems] == ([problem] if problem else [])
+
+
+@pytest.mark.parametrize("value", [
+    "Use when: mail", "邮件:\t收件箱", "Trigger:", "Use when: # note",
+    "Use#tag: mail", "Use when: one: two",
+])
+def test_plain_description_mapping_separator(tmp_path, value):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / "SKILL.md").write_bytes(
+        f"---\r\nname: demo\r\ndescription: {value}\r\n---\r\nBody\r\n".encode()
+    )
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])["demo"]
+    assert skill.problems == [("fm_description_colon", {})]
+    assert skill.body == "Body\n"
+    assert skill.body_line_offset == 4
+
+
+@pytest.mark.parametrize("value", [
+    '"Use when: mail" # note: here', "'Don''t: panic'", "Use when:mail",
+    "Use when # example: mail", "Use when\t# example: mail", "Time 09:30",
+    "Visit https://example.org:8080", "Use when： mail", "Use when:\u00a0mail",
+    "Use when:\u3000mail", "Use when:\u00a0", "Use when:\u3000 # note",
+    "|-\n  Use when: mail", "> # note: here\n  Use when: mail",
+    '!!str "Use when: mail"', '&label "Use when: mail"',
+])
+def test_description_colon_controls(tmp_path, value):
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        f"---\nname: demo\ndescription: {value}\nmetadata:\n  description: nested: text\n"
+        "---\ndescription: body: text\n", encoding="utf-8"
+    )
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])["demo"]
+    assert not skill.problems
+
+
+@pytest.mark.parametrize("lang,detail,fix", [
+    ("en", "unquoted description", "Quote the entire value"),
+    ("zh", "未加引号的 description", "用引号包裹整个值"),
+])
+def test_description_colon_report(tmp_path, lang, detail, fix):
+    folder = tmp_path / ".claude" / "skills" / "demo"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Use when: mail\n---\nBody\n", encoding="utf-8"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "skill_checkup", "--lang", lang, "--out", "-",
+         "--no-claude", "--no-codex"],
+        cwd=tmp_path, capture_output=True, encoding="utf-8", check=True,
+        env={"HOME": str(tmp_path), "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )
+    assert detail in result.stdout
+    assert fix in result.stdout
+    assert 'description: "Use when: mail"' in result.stdout

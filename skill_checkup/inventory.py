@@ -215,12 +215,31 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
     return skills
 
 
+def _description_has_mapping_separator(head: str) -> bool:
+    """Inspect the raw top-level value before quotes and block style are lost."""
+    for line in head.split("\n"):
+        match = re.match(r"description[ \t]*:[ \t]+(.*)", line)
+        if not match:
+            continue
+        value = match[1].removesuffix("\r")
+        if not value or value[0] in "\"'|>#!&*[{":
+            continue
+        # Only ASCII blanks separate YAML comments and mapping values.
+        plain = re.split(r"[ \t]#", value, maxsplit=1)[0]
+        if re.search(r":(?:[ \t]|$)", plain):
+            return True
+    return False
+
+
 def _frontmatter_problems(dirname: str, fm: dict[str, str], text: str) -> list[tuple[str, dict]]:
     """Checks from the agentskills.io SKILL.md spec."""
     opening = FRONTMATTER_DELIMITER.match(text)
     if opening is None:
         return [("fm_missing", {})]
+    closing = FRONTMATTER_DELIMITER.search(text, opening.end())
     out = []
+    if closing and _description_has_mapping_separator(text[opening.end():closing.start()]):
+        out.append(("fm_description_colon", {}))
     if not fm.get("description", "").strip():
         out.append(("fm_no_description", {}))
     elif len(fm["description"]) > 1024:
@@ -228,7 +247,7 @@ def _frontmatter_problems(dirname: str, fm: dict[str, str], text: str) -> list[t
     name = fm.get("name", "")
     if not name.strip():
         # Do not diagnose fields in an unterminated block.
-        if FRONTMATTER_DELIMITER.search(text, opening.end()) is not None:
+        if closing is not None:
             out.append(("fm_no_name", {}))
     else:
         if name != dirname:

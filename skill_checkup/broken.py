@@ -79,7 +79,9 @@ class Finding:
     def fix(self, t: T) -> str:
         if self.accepted_reason:
             return self.accepted_reason
-        return t("fix_frontmatter") if self.kind == "frontmatter" else t("fix_" + self.code)
+        if self.kind == "frontmatter" and self.code != "fm_description_colon":
+            return t("fix_frontmatter")
+        return t("fix_" + self.code)
 
 
 def check(skills: dict[str, Skill], roots: list[Root], cfg: Config | None = None) -> list[Finding]:
