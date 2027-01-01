@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_checkup.inventory import Root, discover
+from skill_checkup.inventory import Root, discover, parse_frontmatter
 
 
 DESCRIPTION = "description: Sort receipts --- keep original dates\n"
@@ -25,10 +25,22 @@ ZH = "frontmatter 必须声明非空的 name"
             "fm_name_mismatch",
             ("does not match the folder", "与目录名"),
         ),
+        (
+            '---\n"name": receipt-sorter # upstream name\n' + DESCRIPTION + "metadata:\n  name: nested\n---\nBody\n",
+            "receipt-sorter", None, (),
+        ),
+        (
+            "---\n'name': 'other-name'\n" + DESCRIPTION + "---\nBody\n",
+            "other-name", "fm_name_mismatch", ("does not match the folder", "与目录名"),
+        ),
+        (
+            '---\n"name": old\nname: receipt-sorter\n' + DESCRIPTION + "---\nBody\n",
+            "", "fm_duplicate_name", ("multiple top-level name keys", "多个顶层 name 键"),
+        ),
         ("# Body only\n", "", "fm_missing", ("has no YAML frontmatter", "缺少 YAML frontmatter")),
         ("---\n" + DESCRIPTION, "", "fm_no_description", ("no description, so", "缺少 description")),
     ],
-    ids=["absent", "quoted-empty", "quoted-blank", "declared-inline-delimiter", "mismatch", "no-block", "unclosed"],
+    ids=["absent", "quoted-empty", "quoted-blank", "declared-inline-delimiter", "mismatch", "quoted", "quoted-mismatch", "duplicate", "no-block", "unclosed"],
 )
 def test_report_preserves_folder_identity_and_lints_declared_name(tmp_path, text, declared, problem, fragments):
     home = tmp_path / "home"
@@ -68,3 +80,41 @@ def test_report_preserves_folder_identity_and_lints_declared_name(tmp_path, text
     assert skill.installs[0].declared_name == declared
     assert skill.installs[0].runtimes == frozenset({"claude"})
     assert [code for code, _ in skill.problems] == ([problem] if problem else [])
+
+
+@pytest.mark.parametrize("field", [
+    '"Name": receipt-sorter', '" name ": receipt-sorter', "'name-extra': receipt-sorter",
+    'metadata:\n  "name": receipt-sorter', 'metadata: {\n"name": receipt-sorter\n}',
+    "note: 'example\n\"name\": receipt-sorter\n  end'", '"name"\u00a0: receipt-sorter',
+    '"name": "" # blank', '"name":receipt-sorter',
+])
+def test_quoted_name_requires_exact_top_level_declaration(tmp_path, field):
+    folder = tmp_path / "receipt-sorter"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(f"---\n{field}\n{DESCRIPTION}---\nBody\n", encoding="utf-8")
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])[folder.name]
+    assert skill.problems == [("fm_no_name", {})]
+    assert not skill.installs[0].declared_name
+
+
+@pytest.mark.parametrize("first", ["name", "'name'", '"name"'])
+@pytest.mark.parametrize("second", ["name", "'name'", '"name"'])
+def test_duplicate_names_do_not_silently_pick_a_winner(tmp_path, first, second):
+    folder = tmp_path / "receipt-sorter"
+    folder.mkdir()
+    text = f"---\n{first}: |-\n  original\n{DESCRIPTION}{second}: receipt-sorter\n---\nBody\n"
+    (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])[folder.name]
+    assert skill.problems == [("fm_duplicate_name", {})]
+    assert "name" not in skill.frontmatter
+    assert not skill.installs[0].declared_name
+    assert skill.body == "Body\n"
+
+
+def test_quoted_name_does_not_generalize_to_other_keys_or_nested_fields():
+    fm, body = parse_frontmatter(
+        '---\r\n"name" \t: |- # source\r\n  demo\r\nmetadata:\r\n  "name": nested\r\n'
+        '"other": keep\r\n---\r\nBody\r\n'
+    )
+    assert fm == {"name": "demo", "metadata": "", '"other"': "keep"}
+    assert body == "Body\r\n"
