@@ -257,6 +257,7 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
     quote = None
     depth = 0
     block = False
+    pending_indent = None
     for number, line in enumerate(head.split("\n")):
         if block and (not line.strip() or line.startswith((" ", "\t"))):
             continue
@@ -264,17 +265,40 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
         i = 0
         if not quote and not depth:
             yield number, line
-            # Only start scanning at a value, never mid-plain-scalar (Don't, [etc]).
-            field = re.match(r"[ \t]*(?:-[ \t]+)?[^# \t][^:]*:[ \t]+", line)
-            if not field:
+            stripped = line.lstrip(" \t")
+            if not stripped.strip() or stripped.startswith("#"):
                 continue
-            i = field.end()
-            # YAML permits one tag and one anchor before a node.
+            indent = len(line) - len(stripped)
+            item = re.match(r"-[ \t]+", stripped)
+            pending = pending_indent is not None and (
+                indent > pending_indent or (indent == pending_indent and item)
+            )
+            pending_indent = None
+            # Only start scanning at a value, never mid-plain-scalar (Don't, [etc]).
+            i = indent + (item.end() if item else 0)
+            # A flow or quoted node can contain a colon before its closing
+            # delimiter. It is a value, not a new block mapping key.
+            field = re.match(
+                r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:(?:[ \t]+|\r?$)""",
+                line[i:],
+            )
+            if not field and not ((pending or item) and line[i:].startswith(('"', "'", "[", "{", "!", "&"))):
+                field = re.match(r"[^# \t][^:]*:(?:[ \t]+|\r?$)", line[i:])
+            if field:
+                i += field.end()
+            elif not (pending or item):
+                continue
+
+            # YAML permits one tag and one anchor before a node. A property
+            # alone on a line can also introduce a value on the next line.
             for _ in range(2):
-                prop = re.match(r"[!&]\S+[ \t]+", line[i:])
+                prop = re.match(r"[!&]\S+(?:[ \t]+|\r?$)", line[i:])
                 if not prop:
                     break
                 i += prop.end()
+            if not line[i:].strip() or line[i:].startswith("#"):
+                pending_indent = indent
+                continue
             block = line.startswith(("|", ">"), i)
         start = True
         while i < len(line):

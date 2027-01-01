@@ -118,3 +118,30 @@ def test_quoted_name_does_not_generalize_to_other_keys_or_nested_fields():
     )
     assert fm == {"name": "demo", "metadata": "", '"other"': "keep"}
     assert body == "Body\r\n"
+
+
+@pytest.mark.parametrize("prefix", [
+    'metadata:\n  "first\nname: ghost\n  end"',
+    "metadata: # comment\n\n  'first\nname: ghost\n  end'",
+    'metadata:\n- "first\nname: ghost\n  end"',
+    'metadata:\n  - "first\nname: ghost\n  end"',
+    'metadata:\n  [ "first\nname: ghost\n  end" ]',
+    'metadata:\n  { "key": "first\nname: ghost\n  end" }',
+    'metadata:\n  "key": "first\nname: ghost\n  end"',
+    'metadata:\n- one\n- "first\nname: ghost\n  end"',
+    'metadata:\n  "quote: first\nname: ghost\n  end"',
+    'metadata: &label\n  "first\nname: ghost\n  end"',
+    'metadata:\n  &label "first\nname: ghost\n  end"',
+    'metadata: !!str &label # comment\n  "first\nname: ghost\n  end"',
+])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_name_like_text_inside_continued_value(tmp_path, prefix, duplicate):
+    folder = tmp_path / "receipt-sorter"
+    folder.mkdir()
+    text = f'---\n"name": receipt-sorter\n{prefix}\n{DESCRIPTION}'
+    if duplicate:
+        text += "name: receipt-sorter\n"
+    (folder / "SKILL.md").write_text(text + "---\nBody\n", encoding="utf-8")
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])[folder.name]
+    assert skill.problems == ([("fm_duplicate_name", {})] if duplicate else [])
+    assert skill.installs[0].declared_name == ("" if duplicate else "receipt-sorter")
