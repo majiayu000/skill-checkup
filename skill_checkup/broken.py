@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,7 +15,16 @@ from .layout import entries
 
 HOME = Path.home()
 
-PATH_RE = re.compile(r"(?<![\w/.$-])((?:~|\$HOME|/Users|/home|/opt|/usr/local)/[^\s`'\"<>|;,()\[\]（），。#]+|(?:scripts|references|assets|templates|agents)/[^\s`'\"<>|;,()\[\]（），。#]+)")
+SKILL_DIR = "${CLAUDE_SKILL_DIR}/"
+# Match a complete literal argument, never a prefix of a glob or interpolation.
+PATH_RE = re.compile(
+    r"(?<![\w/.$-])((?:~|\$HOME|/Users|/home|/opt|/usr/local)/[^\s`'\"<>|;,()\[\]（），。#]+|(?:scripts|references|assets|templates|agents)/[^\s`'\"<>|;,()\[\]（），。#]+)"
+    r'|(?<!\S)(?P<quote>["`]?)'
+    r'(?P<skill>\$\{CLAUDE_SKILL_DIR\}/[\w.-]+(?:/[\w.-]+)*)(?P=quote)(?=$|[\s;,)，。]|\.(?=\s|$))'
+)
+SKILL_READ_RE = re.compile(
+    r"(?:^|\b(?:node|python[23]?|bash|sh|zsh|source|cat|run|read|see|load|open)|读取|执行|运行|查看)$", re.I
+)
 FENCE_RE = re.compile(r"```([a-zA-Z]*)\n(.*?)```", re.S)
 PLACEHOLDER_RE = re.compile(r"[<>{}*]|YYYY|MMDD|XXX|\$\{|\$[A-Z_]+(?<!\$HOME)|\.\.\.|…")
 SHELL_LANGS = {"bash", "sh", "zsh", "shell", "console"}
@@ -142,33 +152,69 @@ def _expand(raw: str, base: Path) -> Path:
     return base / raw
 
 
+def _path_text(match: re.Match[str]) -> str:
+    raw = match.group(1) or match["skill"]
+    # Ignore sentence punctuation, not quoted filenames or placeholder ellipses.
+    if not match["quote"] and not raw.endswith(("...", "/.", "/..")):
+        return raw.removesuffix(".")
+    return raw
+
+
+def _missing_skill_path(base: Path, relative: str) -> bool:
+    """Look only inside this installation. Leave symlinks and ambiguous paths alone."""
+    parts = relative.split("/")
+    if any(part in {".", ".."} for part in parts):
+        return False
+    path = base
+    try:
+        for part in parts:
+            path /= part
+            if stat.S_ISLNK(path.lstat().st_mode):
+                return False
+        return False
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False  # inaccessible, not known missing
+
+
 def _paths(s: Skill, deprecated: list[Path]) -> list[Finding]:
     out: list[Finding] = []
     base = s.installs[0].real
     seen: set[str] = set()
     lines = s.body.splitlines()
     # A path the skill writes anywhere is an output everywhere (e.g. a draft later copied with cp).
-    outputs = {m.group(1) for i, line in enumerate(lines) for m in PATH_RE.finditer(line)
-               if _write_context(lines, i, line[: m.start()])}
+    outputs = set()
+    for i, line in enumerate(lines):
+        for m in PATH_RE.finditer(line):
+            before = line[: m.start()].rstrip()
+            if _write_context(lines, i, before) or (
+                m["skill"] and (before.endswith(OUTPUT_FLAGS) or re.search(r"\b(?:touch|tee)$", before))
+            ):
+                outputs.add(_path_text(m).removeprefix(SKILL_DIR))
     for lineno, line in enumerate(lines, start=1 + s.body_line_offset):
         for m in PATH_RE.finditer(line):
-            raw = m.group(1)
-            if raw in seen or PLACEHOLDER_RE.search(raw) or "/tmp/" in raw:
+            raw = _path_text(m)
+            key = raw.removeprefix(SKILL_DIR)
+            if key in seen or key in outputs or PLACEHOLDER_RE.search(key) or "/tmp/" in raw:
+                continue
+            before = line[: m.start()].rstrip()
+            if m["skill"]:
+                if SKILL_READ_RE.search(before) and _missing_skill_path(base, key):
+                    seen.add(key)
+                    out.append(Finding(s.name, "dead-path", "ref_missing", {"line": lineno, "path": raw}))
                 continue
             after = line[m.end() : m.end() + 2]
             if len(after) == 2 and after[0] == " " and after[1].isupper():
                 continue  # path with a space, e.g. "Application Support"
-            before = line[: m.start()].rstrip()
             if before.endswith(OUTPUT_FLAGS) or before.endswith("="):
                 continue  # a path the skill will create, not one it needs
-            if raw in outputs:
-                continue
-            seen.add(raw)
             target = _expand(raw, base)
             if raw.startswith(("/Users/", "/home/")) and not raw.startswith(str(HOME)):
                 continue  # another machine's example path
             if not raw.startswith(("/", "~", "$")) and not (base / raw.split("/")[0]).exists():
                 continue  # relative to some project the skill talks about, not to the skill itself
+            seen.add(raw)
             literal = raw.startswith(("/", "~", "$"))
             if literal and _under(target, deprecated):
                 out.append(Finding(s.name, "deprecated-root", "ref_deprecated", {"line": lineno, "path": raw}))
