@@ -6,6 +6,8 @@ EN = {
     # findings: detail / fix
     "fm_missing": "SKILL.md has no YAML frontmatter",
     "fm_no_description": "no description, so the agent cannot tell when to use it",
+    "fm_description_colon": "a colon before a space, tab or line break in an unquoted description is a YAML mapping separator",
+    "fix_fm_description_colon": 'Quote the entire value, e.g. `description: "Use when: mail"`',
     "fm_description_long": "description is {n} characters, over the 1,024 spec limit",
     "fm_no_name": "frontmatter must declare a non-empty name",
     "fm_name_mismatch": "frontmatter name `{name}` does not match the folder `{dir}`",
@@ -138,6 +140,8 @@ EN = {
 ZH = {
     "fm_missing": "SKILL.md 缺少 YAML frontmatter",
     "fm_no_description": "缺少 description，agent 无从判断何时触发",
+    "fm_description_colon": "未加引号的 description 中，冒号后接空格、制表符或行尾，YAML 会将其视为键值分隔符",
+    "fix_fm_description_colon": '用引号包裹整个值，例如 `description: "Use when: mail"`',
     "fm_description_long": "description {n} 字符，超过规范上限 1024",
     "fm_no_name": "frontmatter 必须声明非空的 name",
     "fm_name_mismatch": "frontmatter name `{name}` 与目录名 `{dir}` 不一致",
