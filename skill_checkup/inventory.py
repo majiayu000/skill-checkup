@@ -131,17 +131,28 @@ def _strip_scalar_comment(value: str) -> str:
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Minimal YAML subset: scalar keys, quoted strings and `>`/`|` blocks."""
+    data, body, _ = _parse_frontmatter(text)
+    return data, body
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str, bool]:
+    """Return metadata, body and whether the name is ambiguous."""
     opening = FRONTMATTER_DELIMITER.match(text)
     if opening is None:
-        return {}, text
+        return {}, text, False
     closing = FRONTMATTER_DELIMITER.search(text, opening.end())
     if closing is None:
-        return {}, text
+        return {}, text, False
     head = text[opening.end():closing.start()]
     body = re.sub(r"^(?:\r?\n)+", "", text[closing.end():])
     data: dict[str, str] = {}
     key, block, buf = None, False, []
-    for line in head.splitlines():
+    # Match only literal top-level keys, not text inside a multi-line value.
+    names = {
+        i for i, line in _mapping_lines(head)
+        if re.match(r"""(?:name[ \t]*:|(?:'name'|"name")[ \t]*:(?:[ \t]|\r?$))""", line)
+    }
+    for i, line in enumerate(head.split("\n")):
         if block and (line.startswith((" ", "\t")) or not line.strip()):
             buf.append(line.strip())
             continue
@@ -152,6 +163,10 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
             continue
         key, _, val = line.partition(":")
         key, val = key.strip(), _strip_scalar_comment(val.strip())
+        if key in ("name", "'name'", '"name"'):
+            if i not in names or len(names) != 1:
+                continue
+            key = "name"
         if val in (">", "|", ">-", "|-", ">+", "|+"):
             block, buf = True, []
             continue
@@ -160,7 +175,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         data[key] = val
     if block and key:
         data[key] = " ".join(x for x in buf if x)
-    return data, body
+    return data, body, len(names) > 1
 
 
 def _points_back(folder: Path) -> bool:
@@ -212,7 +227,7 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
                 if root.grouped:
                     warnings.warn(f"Incomplete skill scan under {root.path}: unreadable SKILL.md")
                 continue
-            fm, body = parse_frontmatter(text)
+            fm, body, duplicate_name = _parse_frontmatter(text)
             key = entry.name
             if plugin and key in skills and not skills[key].roots[0].startswith("plugin:"):
                 key = f"{root.label[len('plugin:'):]}:{entry.name}"  # plugin copy shadowing a personal skill
@@ -231,35 +246,75 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
                 skill = Skill(name=key, description=fm.get("description", ""), frontmatter=fm,
                               body=body, skill_md=skill_md,
                               body_line_offset=text.count("\n", 0, len(text) - len(body)))
-                skill.problems.extend(_frontmatter_problems(entry.name, fm, text))
+                skill.problems.extend(_frontmatter_problems(entry.name, fm, text, duplicate_name))
                 skills[key] = skill
             skill.installs.append(install)
     return skills
 
 
-def _mapping_lines(head: str) -> Iterator[str]:
+def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
     """Exclude continuations of quoted values and flow collections from the lint."""
     quote = None
     depth = 0
     block = False
-    for line in head.split("\n"):
+    pending_indent = None
+    pending_property = False
+    item_pattern = re.compile(r"-(?:[ \t]+|\r?$)")
+    for number, line in enumerate(head.split("\n")):
         if block and (not line.strip() or line.startswith((" ", "\t"))):
             continue
         block = False
         i = 0
         if not quote and not depth:
-            yield line
-            # Only start scanning at a value, never mid-plain-scalar (Don't, [etc]).
-            field = re.match(r"[ \t]*(?:-[ \t]+)?[^# \t][^:]*:[ \t]+", line)
-            if not field:
+            yield number, line
+            stripped = line.lstrip(" \t")
+            if not stripped.strip() or stripped.startswith("#"):
                 continue
-            i = field.end()
-            # YAML permits one tag and one anchor before a node.
+            indent = len(line) - len(stripped)
+            item = item_pattern.match(line, indent)
+            pending = pending_indent is not None and (
+                indent > pending_indent or (indent == pending_indent and (item or pending_property))
+            )
+            pending_indent = None
+            pending_property = False
+            # Only start scanning at a value, never mid-plain-scalar (Don't, [etc]).
+            i = indent
+            # A standalone dash introduces a node on a later line. Compact
+            # nested sequences may have several indicators before the node.
+            # The last indicator establishes the indentation of that node.
+            indicator = item
+            while indicator:
+                indent = i
+                i = indicator.end()
+                indicator = item_pattern.match(line, i)
+            # A flow or quoted node can contain a colon before its closing
+            # delimiter. It is a value, not a new block mapping key.
+            field = re.match(
+                r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:(?:[ \t]+|\r?$)""",
+                line[i:],
+            )
+            if not field and not ((pending or item) and line[i:].startswith(('"', "'", "[", "{", "!", "&"))):
+                field = re.match(r"[^# \t][^:]*:(?:[ \t]+|\r?$)", line[i:])
+            if field:
+                i += field.end()
+            elif not (pending or item):
+                continue
+
+            # YAML permits one tag and one anchor before a node. A property
+            # alone on a line can also introduce a value on the next line.
+            property_start = i
             for _ in range(2):
-                prop = re.match(r"[!&]\S+[ \t]+", line[i:])
+                prop = re.match(r"[!&]\S+(?:[ \t]+|\r?$)", line[i:])
                 if not prop:
                     break
                 i += prop.end()
+            if not line[i:].strip() or line[i:].startswith("#"):
+                pending_indent = indent
+                # A property on its own continuation line is not a new
+                # mapping key or sequence item. Its node can start at that
+                # same indentation; an empty key or dash cannot.
+                pending_property = i > property_start and not (field or item)
+                continue
             block = line.startswith(("|", ">"), i)
         start = True
         while i < len(line):
@@ -293,7 +348,7 @@ def _mapping_lines(head: str) -> Iterator[str]:
 
 def _description_has_mapping_separator(head: str) -> bool:
     """Inspect the raw top-level value before quotes and block style are lost."""
-    for line in _mapping_lines(head):
+    for _, line in _mapping_lines(head):
         match = re.match(r"description[ \t]*:[ \t]+(.*)", line)
         if not match:
             continue
@@ -307,7 +362,9 @@ def _description_has_mapping_separator(head: str) -> bool:
     return False
 
 
-def _frontmatter_problems(dirname: str, fm: dict[str, str], text: str) -> list[tuple[str, dict]]:
+def _frontmatter_problems(
+    dirname: str, fm: dict[str, str], text: str, duplicate_name: bool,
+) -> list[tuple[str, dict]]:
     """Checks from the agentskills.io SKILL.md spec."""
     opening = FRONTMATTER_DELIMITER.match(text)
     if opening is None:
@@ -321,7 +378,9 @@ def _frontmatter_problems(dirname: str, fm: dict[str, str], text: str) -> list[t
     elif len(fm["description"]) > 1024:
         out.append(("fm_description_long", {"n": len(fm["description"])}))
     name = fm.get("name", "")
-    if not name.strip():
+    if duplicate_name:
+        out.append(("fm_duplicate_name", {}))
+    elif not name.strip():
         # Do not diagnose fields in an unterminated block.
         if closing is not None:
             out.append(("fm_no_name", {}))
