@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import warnings
 from collections import defaultdict, deque
 from collections.abc import Iterator
@@ -52,12 +53,12 @@ def entries(path: Path, grouped: bool) -> Iterator[tuple[Path, str]]:
         for child in sorted(children, key=lambda p: (p.is_symlink(), p.name)):
             if child.name.startswith("."):
                 continue
-            if child.is_symlink() and not child.exists():
-                yield child, "dangling_link"
-                continue
-            if not child.is_dir():
-                continue
             try:
+                if child.is_symlink() and not child.exists():
+                    yield child, "dangling_link"
+                    continue
+                if not child.is_dir():
+                    continue
                 real = child.resolve(strict=True)
             except (OSError, RuntimeError):
                 incomplete.add(target)
@@ -71,14 +72,29 @@ def entries(path: Path, grouped: bool) -> Iterator[tuple[Path, str]]:
                 break
             seen.add(real)
             marker = child / "SKILL.md"
-            if marker.is_file():
+            try:
+                # stat preserves permission failures even on Python versions
+                # whose is_file()/exists() suppress filesystem errors.
+                try:
+                    is_skill = stat.S_ISREG(marker.stat().st_mode)
+                    may_group = False
+                except FileNotFoundError:
+                    is_skill = False
+                    may_group = not marker.is_symlink()
+            except OSError:
+                incomplete.add(real)
+                continue
+            if is_skill:
                 # A skill owns its scripts, references and other asset folders.
                 loaded.add(real)
                 yield child, "skill"
             else:
                 folders.append((child, real, target))
-                if depth + 1 < MAX_DEPTH and not marker.exists() and not marker.is_symlink():
-                    pending.append((child, real, depth + 1))
+                if may_group:
+                    if depth + 1 < MAX_DEPTH:
+                        pending.append((child, real, depth + 1))
+                    else:
+                        incomplete.add(real)
         if not remaining or len(seen) > MAX_DIRECTORIES:
             incomplete.update(real for _, real, _ in pending)
             break

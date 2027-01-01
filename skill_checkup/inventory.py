@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,6 +208,8 @@ def discover(roots: list[Root]) -> dict[str, Skill]:
             try:
                 text = skill_md.read_text(encoding="utf-8", errors="replace")
             except OSError:
+                if root.grouped:
+                    warnings.warn(f"Incomplete skill scan under {root.path}: unreadable SKILL.md")
                 continue
             fm, body = parse_frontmatter(text)
             key = entry.name
