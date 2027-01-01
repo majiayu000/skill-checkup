@@ -145,3 +145,34 @@ def test_name_like_text_inside_continued_value(tmp_path, prefix, duplicate):
     skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])[folder.name]
     assert skill.problems == ([("fm_duplicate_name", {})] if duplicate else [])
     assert skill.installs[0].declared_name == ("" if duplicate else "receipt-sorter")
+
+
+@pytest.mark.parametrize("prefix", [
+    'metadata:\n-\n  "first\nname: ghost\n  end"',
+    'metadata:\n  -\n    "first\nname: ghost\n    end"',
+    'metadata:\n- # note\n\n  "first\nname: ghost\n  end"',
+    'metadata:\n-\n  &node "first\nname: ghost\n  end"',
+    'metadata:\n-\n  ["first\nname: ghost\n  end"]',
+    'metadata:\n- - "first\nname: ghost\n  end"',
+    'metadata:\n- -\n    "first\nname: ghost\n    end"',
+    'metadata:\n- - &node ["first\nname: ghost\n    end"]',
+    'metadata:\n- - - "first\nname: ghost\n  end"',
+    'metadata:\n-',
+    'metadata:\n- -',
+    'metadata:\n- -x',
+    'metadata:\n- plain [text',
+    'metadata:\n- "literal name: ghost"',
+])
+@pytest.mark.parametrize("names,expected", [
+    ('', "fm_no_name"),
+    ('"name": receipt-sorter\n', None),
+    ("'name': receipt-sorter\nname: receipt-sorter\n", "fm_duplicate_name"),
+])
+def test_name_diagnostics_after_sequence_nodes(tmp_path, prefix, names, expected):
+    folder = tmp_path / "receipt-sorter"
+    folder.mkdir()
+    text = f"---\n{prefix}\n{names}{DESCRIPTION}---\nBody\n"
+    (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    skill = discover([Root("synthetic", tmp_path, frozenset({"claude"}))])[folder.name]
+    assert skill.problems == ([(expected, {})] if expected else [])
+    assert skill.installs[0].declared_name == ("" if expected else "receipt-sorter")

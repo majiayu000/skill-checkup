@@ -258,6 +258,7 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
     depth = 0
     block = False
     pending_indent = None
+    item_pattern = re.compile(r"-(?:[ \t]+|\r?$)")
     for number, line in enumerate(head.split("\n")):
         if block and (not line.strip() or line.startswith((" ", "\t"))):
             continue
@@ -269,13 +270,21 @@ def _mapping_lines(head: str) -> Iterator[tuple[int, str]]:
             if not stripped.strip() or stripped.startswith("#"):
                 continue
             indent = len(line) - len(stripped)
-            item = re.match(r"-[ \t]+", stripped)
+            item = item_pattern.match(line, indent)
             pending = pending_indent is not None and (
                 indent > pending_indent or (indent == pending_indent and item)
             )
             pending_indent = None
             # Only start scanning at a value, never mid-plain-scalar (Don't, [etc]).
-            i = indent + (item.end() if item else 0)
+            i = indent
+            # A standalone dash introduces a node on a later line. Compact
+            # nested sequences may have several indicators before the node.
+            # The last indicator establishes the indentation of that node.
+            indicator = item
+            while indicator:
+                indent = i
+                i = indicator.end()
+                indicator = item_pattern.match(line, i)
             # A flow or quoted node can contain a colon before its closing
             # delimiter. It is a value, not a new block mapping key.
             field = re.match(
